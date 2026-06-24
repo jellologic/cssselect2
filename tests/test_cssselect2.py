@@ -53,7 +53,7 @@ valid_selectors = [
     if not set(test.get('exclude', ())) & {'document', 'xhtml'}]
 
 # Mark failing tests
-for failing in (2, 9, 104, 105, 111, 197, 198):
+for failing in (2, 104, 105, 111, 197, 198):
     valid_selectors[failing] = pytest.param(
         valid_selectors[failing], marks=pytest.mark.xfail)
 
@@ -398,3 +398,62 @@ def test_html_select(selector, result):
 ])
 def test_select_shakespeare(selector, result):
     assert sum(1 for _ in SHAKESPEARE_BODY.query_all(selector)) == result
+
+
+def _html(source):
+    return ElementWrapper.from_html_root(etree.fromstring(source))
+
+
+def test_explicit_descendant_combinator():
+    # '>>' is the explicit descendant combinator (Selectors 4).
+    root = _html(
+        '<html><body><div><p><span id="a">x</span></p>'
+        '<span id="b">y</span></div></body></html>')
+    assert [e.id for e in root.query_all('div >> span')] == ['a', 'b']
+    assert [e.id for e in root.query_all('div>>span')] == ['a', 'b']
+    # Equivalent to the descendant (space) combinator.
+    assert ([e.id for e in root.query_all('div >> span')] ==
+            [e.id for e in root.query_all('div span')])
+
+
+def test_any_namespace_attribute():
+    root = _html(
+        '<html><body><p id="a" title="t">x</p>'
+        '<p id="b">y</p><p id="c" title="other">z</p></body></html>')
+    assert [e.id for e in root.query_all('[*|title]')] == ['a', 'c']
+    assert [e.id for e in root.query_all('[*|title="t"]')] == ['a']
+    assert [e.id for e in root.query_all('[*|title^="ot"]')] == ['c']
+    assert [e.id for e in root.query_all('[*|title*="the"]')] == ['c']
+
+
+def test_dir_pseudo_class():
+    root = _html(
+        '<html dir="ltr"><body>'
+        '<div dir="rtl"><span id="a">x</span></div>'
+        '<span id="b">y</span>'
+        '<div dir="auto"><span id="c">z</span></div>'  # auto -> inherit ltr
+        '</body></html>')
+    assert [e.id for e in root.query_all(':dir(rtl)') if e.id] == ['a']
+    assert sorted(e.id for e in root.query_all('span:dir(ltr)')) == ['b', 'c']
+    with pytest.raises(SelectorError):
+        compile_selector_list(':dir()')
+
+
+def test_read_write_read_only():
+    root = _html(
+        '<html><body>'
+        '<input id="a"/>'
+        '<input id="b" readonly="readonly"/>'
+        '<input id="c" disabled="disabled"/>'
+        '<textarea id="d"></textarea>'
+        '<div id="e" contenteditable="true">x</div>'
+        '<div id="f" contenteditable="false">y</div>'
+        '<p id="g">z</p>'
+        '</body></html>')
+    assert sorted(e.id for e in root.query_all(':read-write') if e.id) == [
+        'a', 'd', 'e']
+    read_only = sorted(e.id for e in root.query_all(':read-only') if e.id)
+    for editable in ('a', 'd', 'e'):
+        assert editable not in read_only
+    for readonly in ('b', 'c', 'f', 'g'):
+        assert readonly in read_only

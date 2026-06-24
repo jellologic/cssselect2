@@ -326,6 +326,24 @@ class ElementWrapper:
         return set(split_whitespace(self.etree_element.get('class', '')))
 
     @cached_property
+    def dir(self):
+        """The text direction ('ltr' or 'rtl') of this element.
+
+        Resolved from the ``dir`` attribute, inheriting from the parent and
+        defaulting to ``'ltr'``. ``dir="auto"`` (which depends on content) is
+        approximated by falling back to inheritance.
+        """
+        # https://html.spec.whatwg.org/multipage/dom.html#the-dir-attribute
+        direction = self.etree_element.get('dir')
+        if direction is not None:
+            direction = ascii_lower(direction)
+            if direction in ('ltr', 'rtl'):
+                return direction
+        if self.parent is not None:
+            return self.parent.dir
+        return 'ltr'
+
+    @cached_property
     def lang(self):
         """The language of this element, as a string."""
         # http://whatwg.org/C#language

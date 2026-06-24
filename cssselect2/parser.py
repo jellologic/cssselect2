@@ -53,6 +53,10 @@ def parse_selector(tokens, namespaces, relative=False):
         if peek in ('>', '+', '~'):
             initial_combinator = peek.value
             tokens.next()
+            if initial_combinator == '>' and tokens.peek() == '>':
+                # '>>' is the explicit descendant combinator (Selectors 4).
+                tokens.next()
+                initial_combinator = ' '
         else:
             initial_combinator = ' '
         tokens.skip_whitespace_and_comment()
@@ -72,6 +76,10 @@ def parse_selector(tokens, namespaces, relative=False):
         elif peek in ('>', '+', '~'):
             combinator = peek.value
             tokens.next()
+            if combinator == '>' and tokens.peek() == '>':
+                # '>>' is the explicit descendant combinator (Selectors 4).
+                tokens.next()
+                combinator = ' '
         elif has_whitespace:
             combinator = ' '
         else:

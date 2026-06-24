@@ -11,6 +11,18 @@ from .parser import SelectorError
 split_whitespace = re.compile('[^ \t\r\n\f]+').findall
 
 
+def attribute_in_any_namespace(element, local_name):
+    """Return the values of all attributes with ``local_name`` in any namespace.
+
+    Used by the ``[*|attr]`` selector. ElementTree stores namespaced attribute
+    keys as ``{namespace}local``; non-namespaced keys are the bare local name.
+    """
+    suffix = '}' + local_name
+    return [
+        value for key, value in element.attrib.items()
+        if key == local_name or key.endswith(suffix)]
+
+
 def compile_selector_list(input, namespaces=None):
     """Compile a (comma-separated) list of selectors.
 
@@ -40,6 +52,7 @@ class CompiledSelector:
             'split_whitespace': split_whitespace,
             'ascii_lower': ascii_lower,
             'urlparse': urlparse,
+            'attribute_in_any_namespace': attribute_in_any_namespace,
         }
         self.test = eval('lambda el: ' + source, eval_globals, {})
         self.specificity = parsed_selector.specificity
@@ -238,8 +251,38 @@ def _compile_node(selector):
                 return f'{value!r} in {attribute_value}' if value else '0'
             else:
                 raise SelectorError('Unknown attribute operator', selector.operator)
-        else:  # In any namespace
-            raise NotImplementedError  # TODO
+        else:  # In any namespace ([*|attr])
+            values = f'attribute_in_any_namespace(el.etree_element, {selector.name!r})'
+            value = selector.value
+            lower = ''
+            if selector.case_sensitive is False:
+                value = value.lower() if value is not None else value
+                lower = '.lower()'
+            if selector.operator is None:
+                return f'bool({values})'
+            elif selector.operator == '=':
+                return f'any(v{lower} == {value!r} for v in {values})'
+            elif selector.operator == '~=':
+                if len(value.split()) != 1 or value.strip() != value:
+                    return '0'
+                return (f'any({value!r} in split_whitespace(v{lower}) '
+                        f'for v in {values})')
+            elif selector.operator == '|=':
+                return (f'any(v{lower} == {value!r} or '
+                        f'v{lower}.startswith({(value + "-")!r}) '
+                        f'for v in {values})')
+            elif selector.operator == '^=':
+                return (f'any(v{lower}.startswith({value!r}) for v in {values})'
+                        if value else '0')
+            elif selector.operator == '$=':
+                return (f'any(v{lower}.endswith({value!r}) for v in {values})'
+                        if value else '0')
+            elif selector.operator == '*=':
+                return (f'any({value!r} in v{lower} for v in {values})'
+                        if value else '0')
+            else:
+                raise SelectorError(
+                    'Unknown attribute operator', selector.operator)
 
     elif isinstance(selector, parser.PseudoClassSelector):
         if selector.name in ('link', 'any-link', 'local-link'):
@@ -304,11 +347,32 @@ def _compile_node(selector):
                 '    for i, s in enumerate(el.etree_siblings))')
         elif selector.name == 'empty':
             return 'not (el.etree_children or el.etree_element.text)'
+        elif selector.name in ('read-write', 'read-only'):
+            # An editable element: a non-disabled, non-readonly input/textarea,
+            # or an element whose contenteditable is not "false".
+            editable = html_tag_eq('input', 'textarea')
+            read_write = (
+                f'(({editable} and el.etree_element.get("readonly") is None'
+                '   and el.etree_element.get("disabled") is None'
+                '   and not el.in_disabled_fieldset) or'
+                ' (el.etree_element.get("contenteditable") is not None and'
+                '  ascii_lower(el.etree_element.get("contenteditable", ""))'
+                '  in ("", "true")))')
+            if selector.name == 'read-write':
+                return read_write
+            return f'not {read_write}'
         else:
             raise SelectorError('Unknown pseudo-class', selector.name)
 
     elif isinstance(selector, parser.FunctionalPseudoClassSelector):
-        if selector.name == 'lang':
+        if selector.name == 'dir':
+            tokens = [
+                token for token in selector.arguments
+                if token.type not in ('whitespace', 'comment')]
+            if len(tokens) != 1 or tokens[0].type != 'ident':
+                raise SelectorError('Invalid arguments for :dir()')
+            return f'el.dir == {tokens[0].lower_value!r}'
+        elif selector.name == 'lang':
             langs = []
             tokens = [
                 token for token in selector.arguments
